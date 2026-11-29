@@ -90,7 +90,15 @@ article p{margin:.7em 0}
 article h2{margin:2em 0 .6em;padding-left:14px;border-left:5px solid var(--cor,var(--acento));font-size:1.5rem;line-height:1.25;scroll-margin-top:84px}
 article h3{margin:1.6em 0 .4em;font-size:1.12rem;scroll-margin-top:84px}
 article img{max-width:100%;height:auto;border:1px solid var(--linha);border-radius:8px}
-article table{border-collapse:collapse;display:block;overflow-x:auto}article td,article th{border:1px solid var(--linha);padding:6px 10px}
+/* tabelas: mesmo estilo para docx, planilhas e tabelas digitadas */
+.tabela{margin:1.3em 0;overflow-x:auto;border:1px solid var(--linha);border-radius:12px;background:var(--papel)}
+.tabela table{border-collapse:collapse;width:100%;min-width:min(100%,480px);font-size:.94rem;line-height:1.45}
+.tabela th{text-align:left;padding:10px 14px;font-size:.8rem;font-weight:700;letter-spacing:.02em;white-space:nowrap;background:color-mix(in srgb,var(--cor,var(--acento)) 16%,var(--papel));border-bottom:2px solid var(--cor,var(--acento))}
+.tabela td{padding:10px 14px;border-top:1px solid var(--linha);vertical-align:top}
+.tabela tbody tr:first-child td{border-top:0}
+.tabela tbody tr:nth-child(even) td{background:color-mix(in srgb,var(--tinta) 3.5%,transparent)}
+.tabela td:first-child{font-weight:600}
+.rail{max-height:calc(100vh - 96px);overflow:auto}
 article :not(pre)>code{font:.88em ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:color-mix(in srgb,var(--tinta) 9%,var(--papel));border:1px solid var(--linha);padding:1px 6px;border-radius:6px}
 article ol{list-style:none;counter-reset:p;padding:0;margin:1em 0}
 article ol>li{counter-increment:p;position:relative;margin:14px 0;padding:14px 18px 14px 68px;background:var(--papel);border:1px solid var(--linha);border-radius:12px}
@@ -363,7 +371,7 @@ async function editor(n){
   <div class="sug">${meta.tags.slice(0,16).map(t=>`<button type="button" data-t="${esc(t.nome)}">#${esc(t.nome)}</button>`).join('')}</div>
   <div class="campo"><label for="fl">Ligações (ex.: o manual de um script)</label><div id="lchips" class="lchips"></div><input id="fl" list="notasl" placeholder="Ligar a outra nota: digite o título"><datalist id="notasl">${[...porRot.keys()].map(k=>`<option value="${esc(k)}">`).join('')}</datalist><div id="lsug"></div></div>
   <p class="vazio" style="margin:12px 0 8px;font-size:.85rem">Escreva <code>// Título</code> para títulos (<code>///</code> subtítulo) e <code>#</code> no começo da linha para código. Linhas seguidas com <code>#</code> formam uma caixa.</p>
-  <div class="abas"><button id="ae" class="on so-estreito">Escrever</button><button id="av" class="so-estreito">Prévia</button><button id="an" title="Detecta códigos (linhas com #), ajusta títulos e remove sobras do Word">Arrumar formatação</button>${novo?'<label class="btn">Importar docx<input id="fu" type="file" accept=".docx,.md,.txt" hidden></label>':''}</div>
+  <div class="abas"><button id="ae" class="on so-estreito">Escrever</button><button id="av" class="so-estreito">Prévia</button><button id="an" title="Detecta códigos (linhas com #), ajusta títulos e remove sobras do Word">Arrumar formatação</button>${novo?'<label class="btn">Importar docx ou planilha<input id="fu" type="file" accept=".docx,.xlsx,.xlsm,.csv,.tsv,.md,.txt" hidden></label>':''}</div>
   <div class="duo"><textarea id="fc" aria-label="Conteúdo">${esc(n.notacao??n.corpo)}</textarea><article id="pv" class="t-${n.tipo}"></article></div>`;
   const msg=(t,c='erro')=>$('#msg').innerHTML=t?`<p class="aviso ${c}">${esc(t)}</p>`:'';
   const slugC=s=>normc(s).replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,''),opSub=()=>{$('#subs').innerHTML=meta.subs.filter(x=>x.tema===slugC($('#fm').value)).map(x=>`<option value="${esc(x.nome)}">`).join('')};opSub();$('#fm').oninput=opSub;

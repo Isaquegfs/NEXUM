@@ -47,9 +47,22 @@ O resto é Markdown comum (negrito, listas, numeração em passos, tabelas, imag
 Notas antigas com `###` e blocos de código em Markdown continuam abrindo, e o editor as mostra já
 convertidas para esse formato.
 
+## Planilhas e tabelas
+
+O NEXUM importa **.xlsx**, **.xlsm**, **.csv** e **.tsv** pelo botão "Importar docx ou planilha" do editor, e também as
+tabelas que estão dentro de um docx. Tudo vira uma tabela no mesmo estilo (cabeçalho colorido, linhas alternadas,
+primeira coluna em destaque, rolagem lateral quando for larga), para não ficar uma de cada forma.
+
+- A primeira linha é o cabeçalho. Em planilhas com várias abas, cada aba vira uma seção `// Nome da aba`.
+- Datas, porcentagens, valores sim/não e quebras de linha dentro da célula são mantidos. Abas ocultas, linhas e colunas
+  vazias são ignoradas. Planilhas muito longas são cortadas em 500 linhas, com aviso.
+- CSV aceita `,` `;` e tabulação, e abre arquivos do Excel em português (acentos em Windows-1252).
+- O formato antigo **.xls** não é lido: salve como .xlsx ou .csv.
+- As tabelas ficam no texto como Markdown (`| coluna | coluna |`) e podem ser editadas no editor.
+
 ## Importação do Word
 
-Ao importar um docx, `// Título` e `#` seguem a mesma regra. Também são reconhecidos títulos de estilo
+Ao importar um docx, `// Título` e `#` seguem a mesma regra. Também vale o negrito digitado como `** texto **`. Também são reconhecidos títulos de estilo
 do Word, fonte monoespaçada, caixas de uma célula e comandos comuns. O botão "Arrumar formatação"
 no editor aplica tudo isso ao texto que você colar ou escrever.
 

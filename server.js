@@ -7,6 +7,7 @@ import matter from 'gray-matter';
 import MarkdownIt from 'markdown-it';
 import simpleGit from 'simple-git';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -124,19 +125,22 @@ md.renderer.rules.fence = (tokens, i) => {
   const linhas = txt.split('\n').map(l => `<span class="ln" data-p="${p}">${esc(l)}</span>`).join('');
   return `<div class="codigo${p ? ' prompt' : ''}" data-raw="${esc(txt)}"><button type="button" class="copiar" title="Copiar">Copiar</button><pre><code>${linhas}</code></pre></div>\n`;
 };
+const criaIds = () => { const v = {}; return b => ((v[b] = (v[b] || 0) + 1) > 1 ? `${b}-${v[b]}` : b); };
 md.renderer.rules.heading_open = (tokens, i, o, e, self) => {
-  if (['h2', 'h3'].includes(tokens[i].tag)) tokens[i].attrSet('id', slug(tokens[i + 1].content) || 'secao');
+  if (['h2', 'h3'].includes(tokens[i].tag)) { e.ids ??= criaIds(); tokens[i].attrSet('id', e.ids(slug(tokens[i + 1].content) || 'secao')); }
   return self.renderToken(tokens, i, o);
 };
+md.renderer.rules.table_open = () => '<div class="tabela"><table>\n';
+md.renderer.rules.table_close = () => '</table></div>\n';
 md.renderer.rules.ordered_list_open = (tokens, i, o, e, self) => {
   const st = tokens[i].attrGet('start');
   if (st) tokens[i].attrSet('style', `counter-reset:p ${Number(st) - 1}`);
   return self.renderToken(tokens, i, o);
 };
 const callouts = h => h
-  .replace(/<blockquote>(\s*<p><strong>(?:aten[çc][ãa]o|cuidado|aviso|importante|perigo))/gi, '<blockquote class="aviso">$1')
+  .replace(/<blockquote>(\s*<p><strong>(?:aten[çc][ãa]o|ponto de aten[çc][ãa]o|cuidado|aviso|importante|perigo))/gi, '<blockquote class="aviso">$1')
   .replace(/<blockquote>(\s*<p><strong>(?:dica|obs|nota|observa[çc][ãa]o))/gi, '<blockquote class="nota">$1');
-const renderMd = s => callouts(md.render(paraMarkdown(s)));
+const renderMd = s => callouts(md.render(paraMarkdown(s), {})).replace(/‹br›/g, '<br>');
 const estatisticas = corpo => {
   const pilha = []; let passos = 0, blocos = 0;
   for (const k of md.parse(paraMarkdown(corpo), {})) {
@@ -147,12 +151,18 @@ const estatisticas = corpo => {
   }
   return { passos, blocos, minutos: Math.max(1, Math.round(String(corpo || '').split(/\s+/).length / 200)) };
 };
-const sumario = corpo => { const t = md.parse(paraMarkdown(corpo), {}); return t.map((k, i) => k.type === 'heading_open' && k.tag === 'h2' ? { id: slug(t[i + 1].content) || 'secao', texto: t[i + 1].content } : null).filter(Boolean); };
+const sumario = corpo => {
+  const t = md.parse(paraMarkdown(corpo), {}), ids = criaIds(), itens = [];
+  t.forEach((k, i) => { if (k.type === 'heading_open' && ['h2', 'h3'].includes(k.tag)) { const texto = t[i + 1].content.replace(/[*`]/g, ''), id = ids(slug(texto) || 'secao'); if (k.tag === 'h2') itens.push({ id, texto }); } });
+  const cont = {}; itens.forEach(x => { const k = norm(x.texto); cont[k] = (cont[k] || 0) + 1; });
+  return itens.filter(x => cont[norm(x.texto)] === 1);
+};
 
 // ---------- Normalização na importação: dá o padrão do sistema ao texto vindo do Word ----------
 // <<normalizar
 const FORTE = /^(\$ |sudo |apt(-get)? |dpkg |systemctl |journalctl |service |cd |ls |cat |nano |vim? |chmod |chown |mkdir |rm |cp |mv |tar |curl |wget |ssh |scp |rsync |ip |ping |nft |iptables |ufw |mount |umount |fdisk |lsblk |blkid |df |du |free |kill |grep |sed |awk |echo |export |source |docker |git |npm |node |python3? |pip3? |qm |pct |pvesm |pvecm |pveam |zfs |zpool |proxmox-\S+ |wg |wg-quick |openssl |hostnamectl |timedatectl |crontab |\.\/|(Get|Set|New|Remove|Import|Start|Stop|Restart|Invoke|Test|Enable|Disable|Add|Install)-\w+|ipconfig|netsh |gpupdate|nslookup|tracert|robocopy|winget |choco |msiexec |wsl )/;
 const FRACO = /^(\[[\w .-]+\]|[A-Za-z][\w.-]*\s*=\s*\S.*|\/[\w.\-]+(\/[\w.\-]*)+|[A-Z]:\\\S.*)$/;
+const negritos = s => s.replace(/\\\*\\\*\s*((?:[^*\\]|\\[^*])+?)\s*\\\*\\\*/g, '**$1**').replace(/\*{4}([^*]+?)\*{4}/g, '**$1**').replace(/(^|[\s(\[])\*\*\s+([^*]+?)\s+\*\*(?=$|[\s.,;:!?)\]])/g, '$1**$2**');
 const desesc = s => s.replace(/\\([\\`*_{}\[\]()#+\-.!>~|<])/g, '$1');
 function tipoLinha(l, editor) {
   const r = desesc(l).trim();
@@ -165,10 +175,11 @@ function tipoLinha(l, editor) {
   if (FORTE.test(r) && n <= 30 && !(n > 12 && /[a-zà-ú]\.$/i.test(r))) return 'f';
   return FRACO.test(r) ? 'w' : 'p';
 }
-const PS = /(^|\n)\s*((Get|Set|New|Remove|Import|Start|Stop|Restart|Invoke|Test|Enable|Disable|Add|Install)-\w+|\$\w+\s*=)|[A-Z]:\\|ipconfig|netsh /;
+const PS = /(^|\n)\s*((Get|Set|New|Remove|Import|Start|Stop|Restart|Invoke|Test|Enable|Disable|Add|Install)-\w+|\$[A-Za-z_]\w*\s*=(?!=))|[A-Z]:\\|ipconfig|netsh /;
 const linguagem = t => {
   if (PS.test(t)) return 'powershell';
   const ls = t.split('\n').filter(x => x.trim());
+  if (/^#!\//m.test(t) || ls.length > 6) return 'script';
   if (ls.some(x => FORTE.test(x.trim()))) return 'bash';
   if (ls.every(x => FRACO.test(x.trim()))) return 'ini';
   return ls.every(x => /^\s*([\w.-]+:(\s|$)|-\s|[{}\[\]])/.test(x)) ? 'yaml' : 'bash';
@@ -178,8 +189,21 @@ function normalizar(texto, titulo, editor = false) {
   const i0 = linhas.findIndex(l => l.trim());
   if (!editor && i0 >= 0) {
     const h1 = linhas[i0].match(/^#\s+(.+)$/), qtdH1 = linhas.filter(l => /^#\s/.test(l)).length;
-    const txt = desesc((h1 ? h1[1] : linhas[i0]).replace(/^#+\s*|^\/\/+\s*|\*\*/g, '')).trim();
-    if ((h1 && qtdH1 === 1) || norm(txt) === norm(titulo || '')) { if (h1 && qtdH1 === 1) titulo = txt; linhas.splice(i0, 1); }
+    const barra = /^\s*(?:\*\*)?\/\/\s/.test(linhas[i0]) && linhas.filter(l => /^\s*(?:\*\*)?\/\/\s/.test(l)).length >= 3;
+    const txt = desesc(negritos(h1 ? h1[1] : linhas[i0]).replace(/\*\*/g, '').replace(/^(#+|\/\/+)\s*/, '')).trim();
+    const ehTitulo = (h1 && qtdH1 === 1) || barra;
+    if (ehTitulo || norm(txt) === norm(titulo || '')) { if (ehTitulo) titulo = txt; linhas.splice(i0, 1); }
+  }
+  if (!editor) {
+    const ini = linhas.findIndex(l => l.trim());
+    if (ini >= 0 && /^>/.test(linhas[ini])) {
+      let fimQ = ini; while (fimQ < linhas.length && (/^>/.test(linhas[fimQ]) || !linhas[fimQ].trim())) fimQ++;
+      const q = linhas.slice(ini, fimQ).map(l => l.replace(/^>\s?/, '')).filter(l => l.trim()), k = q.findIndex(l => /^\s*(?:\*\*)?\/\/\s+/.test(l));
+      if (k >= 0) {
+        titulo = desesc(negritos(q[k]).replace(/\*\*/g, '').replace(/^\s*\/\/+\s*/, '')).trim();
+        linhas.splice(ini, fimQ - ini, ...q.filter((l, j) => j !== k && !(j < k && /^[^a-zà-ú]+$/.test(l.replace(/\*\*/g, '')) && l.length < 90)).flatMap(l => [l, '']));
+      }
+    }
   }
   let fence = false;
   const marca = linhas.map(l => { if (/^\s*```/.test(l)) { fence = !fence; return 'x'; } return fence ? 'x' : tipoLinha(l, editor); });
@@ -208,7 +232,8 @@ function normalizar(texto, titulo, editor = false) {
     if (/^\s*```/.test(l)) { fence = !fence; return l; }
     if (fence) return l;
     let m;
-    if ((m = l.match(/^\s*(\/{2,4})\s+(.+)$/))) return '#'.repeat(m[1].length) + ' ' + desesc(m[2]).replace(/^\*\*(.*)\*\*$/, '$1');
+    l = negritos(l);
+    if ((m = l.match(/^\s*(?:\*\*)?(\/{2,4})\s+(.+?)\s*(?:\*\*)?$/))) return '#'.repeat(m[1].length) + ' ' + desesc(m[2]).replace(/\*\*/g, '');
     if ((m = l.match(/^(#{1,6})\s+(.*)$/))) return '#'.repeat(Math.min(4, Math.max(2, m[1].length + desloc))) + ' ' + desesc(m[2]).replace(/^\*\*(.*)\*\*$/, '$1');
     if ((m = l.match(/^\*\*([^*]{3,80}?)\*\*:?$/)) && !/[.!?]$/.test(m[1])) return '#'.repeat(nivelNegrito) + ' ' + desesc(m[1]).replace(/:$/, '');
     l = l.replace(/^(\s*)(\d+)\\\.\s/, '$1$2. ').replace(/^(\s*)\\([-*+])\s/, '$1$2 ');
@@ -226,14 +251,14 @@ function paraMarkdown(texto) {
     if (/^\s*```/.test(l)) { fence = !fence; out.push(l); continue; }
     if (fence) { out.push(l); continue; }
     let m = l.match(/^\s*(\/{2,4})\s+(.+)$/);
-    if (m) { out.push('#'.repeat(m[1].length) + ' ' + m[2]); continue; }
+    if (m) { out.push('#'.repeat(m[1].length) + ' ' + negritos(m[2])); continue; }
     if ((m = l.match(marca))) {
       const ind = m[1], bloco = [m[2] ?? ''];
       for (let n; i + 1 < ls.length && (n = ls[i + 1].match(marca)) && n[1] === ind; i++) bloco.push(n[2] ?? '');
       out.push(ind + '```' + linguagem(bloco.join('\n')), ...bloco.map(x => ind + x), ind + '```');
       continue;
     }
-    out.push(l);
+    out.push(negritos(l));
   }
   return out.join('\n');
 }
@@ -251,6 +276,113 @@ function paraNotacao(texto) {
 }
 // normalizar>>
 
+// <<planilhas
+// Tabelas (de docx, xlsx ou csv) viram tabelas Markdown, que o sistema exibe sempre no mesmo estilo
+const limpaCel = s => String(s ?? '').replace(/\r/g, '').replace(/\s*\n+\s*/g, ' ‹br› ').replace(/\|/g, '\\|').trim();
+function tabelaMd(linhas, maxLinhas = 500) {
+  let L = linhas.map(r => r.map(limpaCel));
+  L = L.filter(r => r.some(c => c));
+  if (!L.length) return '';
+  const w = Math.max(...L.map(r => r.length)), cols = [...Array(w).keys()].filter(j => L.some(r => r[j]));
+  L = L.map(r => cols.map(j => r[j] ?? ''));
+  const extra = L.length > maxLinhas + 1 ? L.length - 1 - maxLinhas : 0;
+  if (extra) L = L.slice(0, maxLinhas + 1);
+  const lin = r => '| ' + r.map(c => c || ' ').join(' | ') + ' |';
+  return [lin(L[0]), '| ' + cols.map(() => '---').join(' | ') + ' |', ...L.slice(1).map(lin)].join('\n') + (extra ? `\n\n_Mostrando as primeiras ${maxLinhas} linhas; a planilha tem mais ${extra}._` : '');
+}
+function extrairTabelas(html, conv) {
+  const tabelas = [];
+  const out = html.replace(/<table[^>]*>([\s\S]*?)<\/table>/g, (m, corpo) => {
+    const linhas = [...corpo.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map(r => [...r[1].matchAll(/<t[dh]([^>]*)>([\s\S]*?)<\/t[dh]>/g)].flatMap(c => {
+      const span = Number((c[1].match(/colspan="(\d+)"/) || [])[1] || 1);
+      return [conv(c[2].replace(/<\/p>\s*<p[^>]*>/g, '<br>')), ...Array(span - 1).fill('')];
+    }));
+    const md = tabelaMd(linhas);
+    if (!md) return '';
+    tabelas.push(md);
+    return `<p>@@TAB${tabelas.length - 1}@@</p>`;
+  });
+  return { html: out, tabelas };
+}
+function lerZip(buf) {
+  const e = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  if (e < 0) throw new Error('Arquivo de planilha inválido.');
+  const n = buf.readUInt16LE(e + 10), arq = {};
+  for (let i = 0, p = buf.readUInt32LE(e + 16); i < n; i++) {
+    const met = buf.readUInt16LE(p + 10), tam = buf.readUInt32LE(p + 20), nl = buf.readUInt16LE(p + 28), el = buf.readUInt16LE(p + 30), cl = buf.readUInt16LE(p + 32), lh = buf.readUInt32LE(p + 42);
+    const nome = buf.toString('utf8', p + 46, p + 46 + nl), ini = lh + 30 + buf.readUInt16LE(lh + 26) + buf.readUInt16LE(lh + 28), dados = buf.subarray(ini, ini + tam);
+    arq[nome] = () => (met === 8 ? zlib.inflateRawSync(dados) : dados).toString('utf8');
+    p += 46 + nl + el + cl;
+  }
+  return arq;
+}
+const xmlTxt = s => s.replace(/&#x([0-9a-f]+);/gi, (m, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(+d)).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+const atr = s => Object.fromEntries([...s.matchAll(/([\w:]+)="([^"]*)"/g)].map(m => [m[1], xmlTxt(m[2])]));
+const textosXml = s => [...s.matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(m => xmlTxt(m[1])).join('');
+const FMT_DATA = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
+const colIdx = ref => [...String(ref || 'A').replace(/\d+/g, '')].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+function lerXlsx(buf) {
+  const z = lerZip(buf), get = n => (z[n] ? z[n]() : '');
+  const ss = [...get('xl/sharedStrings.xml').matchAll(/<si>([\s\S]*?)<\/si>/g)].map(m => textosXml(m[1]));
+  const est = get('xl/styles.xml'), custom = {};
+  for (const m of est.matchAll(/<numFmt\b([^>]*)\/?>/g)) { const a = atr(m[1]); custom[a.numFmtId] = a.formatCode || ''; }
+  const bloco = (est.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/) || [, ''])[1];
+  const estilos = [...bloco.matchAll(/<xf\b([^>]*?)\/?>/g)].map(m => {
+    const id = Number(atr(m[1]).numFmtId || 0), c = (custom[id] || '').replace(/"[^"]*"|\[[^\]]*\]|\\./g, '');
+    return { data: FMT_DATA.has(id) || (!!c && /[dmyhs]/i.test(c) && !/[#0?]/.test(c)), pct: id === 9 || id === 10 || c.includes('%') };
+  });
+  const wb = get('xl/workbook.xml'), base1904 = /date1904="(1|true)"/.test(wb), alvo = {};
+  for (const m of get('xl/_rels/workbook.xml.rels').matchAll(/<Relationship\b([^>]*)\/?>/g)) { const a = atr(m[1]); alvo[a.Id] = a.Target; }
+  const fmt = (n, st = {}) => {
+    if (st.data) {
+      const d = new Date(Math.round((n - (base1904 ? 24107 : 25569)) * 864e5)), p = x => String(x).padStart(2, '0');
+      return `${p(d.getUTCDate())}/${p(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}` + (n % 1 ? ` ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}` : '');
+    }
+    return st.pct ? `${+(n * 100).toFixed(2)}%` : String(+n.toPrecision(12));
+  };
+  return [...wb.matchAll(/<sheet\b([^>]*)\/?>/g)].map(m => atr(m[1])).filter(a => a.state !== 'hidden' && a.state !== 'veryHidden').map(a => {
+    const t = alvo[a['r:id']] || '', xml = get(t.startsWith('/') ? t.slice(1) : 'xl/' + t), linhas = [];
+    for (const rm of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+      const r = [];
+      for (const cm of rm[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+        const c = atr(cm[1]), corpo = cm[2] || '', v = (corpo.match(/<v>([\s\S]*?)<\/v>/) || [])[1];
+        let val = '';
+        if (c.t === 's') val = ss[+v] ?? '';
+        else if (c.t === 'inlineStr') val = textosXml(corpo);
+        else if (c.t === 'str' || c.t === 'e') val = xmlTxt(v ?? '');
+        else if (c.t === 'b') val = v === '1' ? 'Sim' : 'Não';
+        else if (v !== undefined && v !== '') val = fmt(+v, estilos[+c.s]);
+        r[colIdx(c.r)] = val;
+      }
+      linhas.push(Array.from(r, x => x ?? ''));
+    }
+    return { nome: a.name, linhas };
+  });
+}
+function lerCsv(buf, ext) {
+  let txt;
+  try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { txt = new TextDecoder('windows-1252').decode(buf); }
+  txt = txt.replace(/^\uFEFF/, '');
+  const prim = txt.split(/\r?\n/, 1)[0], sep = ext === '.tsv' ? '\t' : [';', '\t', ','].map(s => [s, prim.split(s).length]).sort((a, b) => b[1] - a[1])[0][0];
+  const linhas = []; let r = [], c = '', q = false;
+  for (let i = 0; i < txt.length; i++) {
+    const ch = txt[i];
+    if (q) { if (ch === '"') { if (txt[i + 1] === '"') { c += '"'; i++; } else q = false; } else c += ch; }
+    else if (ch === '"' && c === '') q = true;
+    else if (ch === sep) { r.push(c); c = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && txt[i + 1] === '\n') i++; r.push(c); linhas.push(r); r = []; c = ''; }
+    else c += ch;
+  }
+  if (c !== '' || r.length) { r.push(c); linhas.push(r); }
+  return [{ nome: '', linhas }];
+}
+function planilhaParaNotacao(abas) {
+  const ok = abas.map(a => ({ nome: a.nome, md: tabelaMd(a.linhas) })).filter(a => a.md);
+  if (!ok.length) throw new Error('A planilha está vazia.');
+  return ok.map(a => (ok.length > 1 && a.nome ? `// ${a.nome}\n\n` : '') + a.md).join('\n\n') + '\n';
+}
+// planilhas>>
+
 // ---------- Leitura do docx: códigos em fonte monoespaçada e caixas de uma célula ----------
 const MONO = /consolas|courier|lucida console|mono|menlo|cascadia|source code|fira code/i;
 const marcaCodigo = mammoth.transforms?.paragraph?.(p => {
@@ -259,12 +391,17 @@ const marcaCodigo = mammoth.transforms?.paragraph?.(p => {
 });
 const des = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
 function prepararHtml(html) {
-  html = html.replace(/<table>\s*(?:<tbody>)?\s*<tr>\s*<td[^>]*>([\s\S]*?)<\/td>\s*<\/tr>\s*(?:<\/tbody>)?\s*<\/table>/g, (m, inner) => {
-    const txt = inner.replace(/<\/p>\s*<p>/g, '\n').replace(/<br\s*\/?>/g, '\n').replace(/<[^>]+>/g, '');
-    const ls = des(txt).split('\n').filter(l => l.trim());
-    if (!ls.some(l => FORTE.test(l.trim().replace(/^#\s?/, '')) || /^#\s/.test(l.trim()))) return `<blockquote>${inner}</blockquote>`;
-    const limpo = ls.every(l => /^\s*#/.test(l)) ? txt.split('\n').map(l => l.replace(/^\s*#\s?/, '')).join('\n') : txt;
-    return `<pre><code>${limpo}</code></pre>`;
+  html = html.replace(/<table[^>]*>([\s\S]*?)<\/table>/g, (m, corpo) => {
+    if ((corpo.match(/<t[dh][\s>]/g) || []).length !== 1) return m;
+    const inner = corpo.match(/<t[dh][^>]*>([\s\S]*)<\/t[dh]>/)[1];
+    const txt = inner.replace(/<\/p>\s*<p[^>]*>/g, '\n').replace(/<br\s*\/?>/g, '\n').replace(/<[^>]+>/g, '');
+    if (!des(txt).split('\n').some(l => /^#\s/.test(l) || FORTE.test(l.trim()))) return `<blockquote>${inner}</blockquote>`;
+    const bruto = txt.split('\n'), saida = [];
+    bruto.forEach((l, i) => {
+      if (!l.trim()) { const ant = bruto.slice(0, i).reverse().find(x => x.trim()), prox = bruto.slice(i + 1).find(x => x.trim()); if (!ant || !prox || (/^#\s/.test(ant) && /^#\s/.test(prox))) return; }
+      saida.push(l.replace(/^#\s/, ''));
+    });
+    return `<pre><code>${saida.join('\n')}</code></pre>`;
   });
   return html.replace(/<pre><code>[\s\S]*?<\/code><\/pre>/g, m => m.replace(/<br\s*\/?>/g, '\n'));
 }
@@ -371,10 +508,19 @@ app.post('/api/upload', up.single('arquivo'), async (req, res) => {
   const ext = path.extname(original).toLowerCase();
   try {
     let corpo;
-    if (ext === '.docx') corpo = td.turndown(prepararHtml((await mammoth.convertToHtml({ buffer: req.file.buffer }, { convertImage: imagens, transformDocument: marcaCodigo, styleMap: ["p[style-name='Codigo'] => pre > code:separator('\\n')"] })).value));
+    const nomeArq = path.basename(original, ext).replace(/_+/g, ' ');
+    if (ext === '.xlsx' || ext === '.xlsm') return res.json({ titulo: nomeArq, corpo: planilhaParaNotacao(lerXlsx(req.file.buffer)) });
+    if (ext === '.csv' || ext === '.tsv') return res.json({ titulo: nomeArq, corpo: planilhaParaNotacao(lerCsv(req.file.buffer, ext)) });
+    if (ext === '.xls') return res.status(400).json({ erro: 'O formato .xls antigo não é suportado. Salve a planilha como .xlsx ou .csv.' });
+    if (ext === '.docx') {
+      const html = (await mammoth.convertToHtml({ buffer: req.file.buffer }, { convertImage: imagens, transformDocument: marcaCodigo, styleMap: ["p[style-name='Codigo'] => pre > code:separator('\\n')"] })).value;
+      const { html: semTabelas, tabelas } = extrairTabelas(prepararHtml(html), h => td.turndown(h));
+      corpo = td.turndown(semTabelas);
+      tabelas.forEach((t, i) => { corpo = corpo.replace(`@@TAB${i}@@`, () => '\n\n' + t + '\n\n'); });
+    }
     else if (ext === '.md') corpo = req.file.buffer.toString('utf8');
     else if (ext === '.txt') corpo = req.file.buffer.toString('utf8').replace(/^(\s*)#/gm, '$1\\#');
-    else return res.status(400).json({ erro: 'Formato não suportado. Envie .docx, .md ou .txt.' });
+    else return res.status(400).json({ erro: 'Formato não suportado. Envie .docx, .xlsx, .csv, .md ou .txt.' });
     res.json(normalizar(corpo, path.basename(original, ext)));
   } catch (e) { res.status(500).json({ erro: 'Não foi possível converter o arquivo: ' + e.message }); }
 });
