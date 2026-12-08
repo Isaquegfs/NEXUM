@@ -135,7 +135,7 @@ article blockquote.aviso{border-left-color:var(--c-erro-solucao)}article blockqu
 .lk{border:0;background:none;padding:0;font:inherit;font-weight:700;color:var(--acento);cursor:pointer}
 .p-sub .lk{color:inherit;display:inline-flex;align-items:center;gap:8px;font-size:.9rem}
 .sub{transition:opacity .3s}.sub-link:focus-visible .sub-no{stroke-width:3;stroke-dasharray:none}
-.tem-sub .tema.on .sub:not(.on),.tem-sub .tema.on .dir{opacity:.25}
+.tem-sub .tema:not(.on),.tem-sub .lig,.tem-sub .core,.tem-sub .tema.on .sub:not(.on),.tem-sub .tema.on .dir,.tem-sub .tema.on>.hasta,.tem-sub .tema.on>.halo,.tem-sub .tema.on>.no,.tem-sub .tema.on>.num,.tem-sub .tema.on>.rotulo{opacity:0!important;pointer-events:none!important}
 .tem-sub .tema.on .dir .rot2{display:none}
 .sub-link{cursor:pointer;outline:none}.sub-link:hover .sub-no{stroke-width:3;stroke-dasharray:none}
 .hasta.sub-lin{stroke-dasharray:3 3;opacity:.7;stroke-width:1.2}
@@ -263,13 +263,33 @@ async function inicio(){
   if(!T.length){$('main').innerHTML=cab+`<div class="aviso">Nada no mapa ainda.${LEI?'':' Guarde uma anotação acima, <a href="#/nova">crie uma nota</a> ou importe um docx.'}</div>`;ligarCap();return}
 
   const W=1000,Hh=640,asp=W/Hh,cx=500,cy=320,n=T.length,anim=!reduz(),P={};
-  T.forEach((t,i)=>{const a=-Math.PI/2+2*Math.PI*i/n+(n>1?Math.PI/n:0);t.x=cx+330*Math.cos(a);t.y=cy+212*Math.sin(a);t.r=17+Math.min(t.qtd,10)*1.6;t.ang=Math.atan2(t.y-cy,t.x-cx)});
+  const cv=document.createElement?.('canvas'),ctx=cv?.getContext?.('2d');if(ctx)ctx.font='12px system-ui,-apple-system,"Segoe UI",sans-serif';
+  const larg=s=>ctx?ctx.measureText(s).width:s.length*6.3;
+  // 1) plano de cada pasta: raios e setores angulares para subpastas e notas soltas, sem sobreposição
+  T.forEach(t=>{t.r=17+Math.min(t.qtd,10)*1.6;
+    const nd=t.diretas.length,subs=t.subs.map(s=>{const m=s.notas.length,w=Math.max(60,s.nome.length*7.4+38),st=Math.min(.7,2.6/Math.max(m-1,1)),Rn=Math.max(46,w/2+22)+Math.max(0,m-5)*6;
+      return{s,m,w,st,Rn,Wt:Math.max(w/2,Rn*Math.sin(Math.min(1.5,(m-1)*st/2))+8)+6}});
+    const wmax=Math.max(0,...subs.map(x=>x.w)),rnmax=Math.max(0,...subs.map(x=>x.Rn));
+    let Rd=t.r+36+Math.max(0,nd-5)*7,Rs=t.r+16+Math.max(wmax/2,26);
+    const arcs=()=>subs.map(x=>2*Math.asin(Math.min(1,x.Wt/Rs))),gap=subs.length&&nd?.3:0,total=()=>arcs().reduce((a,b)=>a+b,0)+nd*(22/Rd)+gap;
+    for(let k=0;k<90&&total()>4.6;k++){Rd*=1.06;Rs*=1.06}
+    const ar=arcs();subs.forEach((x,j)=>x.arc=ar[j]);
+    t.plano={nd,subs,Rd,Rs,gap,ext:Math.max(nd?Rd+16:t.r+16,subs.length?Rs+rnmax+10:0)};
+  });
+  // 2) posição das pastas no mapa: afastadas entre si e do núcleo conforme o tamanho de cada uma
+  T.forEach((t,i)=>{const a=-Math.PI/2+2*Math.PI*i/n+(n>1?Math.PI/n:0);t.ix=cx+330*Math.cos(a);t.iy=cy+212*Math.sin(a);t.x=t.ix;t.y=t.iy});
+  for(let it=0;it<600;it++){const k=it<400?.01:0;
+    T.forEach(t=>{t.x+=(t.ix-t.x)*k;t.y+=(t.iy-t.y)*k});
+    for(let i=0;i<n;i++){
+      for(let j=i+1;j<n;j++){const dx=T[j].x-T[i].x,dy=T[j].y-T[i].y,d=Math.hypot(dx,dy)||1,need=(T[i].plano.ext+T[j].plano.ext)*.8;if(d<need){const f=(need-d)/2/d;T[i].x-=dx*f;T[i].y-=dy*f;T[j].x+=dx*f;T[j].y+=dy*f}}
+      const dx=T[i].x-cx,dy=T[i].y-cy,d=Math.hypot(dx,dy)||1,need=T[i].plano.ext*.5+75;if(d<need){T[i].x=cx+dx/d*need;T[i].y=cy+dy/d*need}
+    }
+  }
+  T.forEach(t=>{t.ang=Math.atan2(t.y-cy,t.x-cx)});
   const ligCore=T.map((t,i)=>{const mx=(cx+t.x)/2,my=(cy+t.y)/2,dx=t.y-cy,dy=-(t.x-cx),L=Math.hypot(dx,dy)||1,d=`M${cx},${cy} Q${f0(mx+dx/L*22)},${f0(my+dy/L*22)} ${f0(t.x)},${f0(t.y)}`;
     return `<path class="lig core" data-a="${i}" d="${d}" stroke="${t.cor}"/>`+(anim?`<circle r="2.6" fill="${t.cor}"><animateMotion dur="${5+i%3}s" begin="-${(i*1.7).toFixed(1)}s" repeatCount="indefinite" path="${d}"/></circle>`:'')}).join('');
   const ligCruz=pares.map(p=>{const A=T[p.a],B=T[p.b],mx=(A.x+B.x)/2,my=(A.y+B.y)/2;
     return `<path class="lig cruz" data-a="${p.a}" data-b="${p.b}" d="M${f0(A.x)},${f0(A.y)} Q${f0(mx+(mx-cx)*.35)},${f0(my+(my-cy)*.35)} ${f0(B.x)},${f0(B.y)}" stroke="#9fb0d4" stroke-width="${1+Math.min(p.tags.length,5)*.8}"><title>${esc(p.tags.map(x=>'#'+x).join(' '))}</title></path>`}).join('');
-  const cv=document.createElement?.('canvas'),ctx=cv?.getContext?.('2d');if(ctx)ctx.font='12px system-ui,-apple-system,"Segoe UI",sans-serif';
-  const larg=s=>ctx?ctx.measureText(s).width:s.length*6.3;
   // nomes livres ao redor dos pontos: partem do lado de fora e só se afastam o suficiente para nunca se sobrepor
   const dispor=(pts,obs)=>{
     pts.forEach(p=>{p.ln=quebra(p.x.titulo,30);p.W=Math.max(...p.ln.map(larg))+10;p.H=p.ln.length*13+6;
@@ -287,24 +307,24 @@ async function inicio(){
     }
   };
   const grupos=T.map((t,i)=>{
-    const filhos=[...t.subs.map(s=>({s})),...t.diretas.map(x=>({x}))],c=filhos.length,step=c<=2?.9:c<=4?.75:Math.min(.6,2.8/(c-1)),Rd=t.r+36+Math.max(0,t.diretas.length-5)*7;
-    const rotY=t.y<=cy?t.y+t.r+17:t.y-t.r-9,obsDir=[{x:t.x,y:t.y,w:2*t.r+16,h:2*t.r+16},{x:t.x,y:rotY-4,w:larg(t.nome)*1.4+10,h:22}];
-    let lc='',ln='',pl='';const dpts=[];
+    const pl=t.plano,total=pl.subs.reduce((a,x)=>a+x.arc,0)+pl.nd*(22/pl.Rd)+pl.gap,inw=t.ang+Math.PI;
+    const lw=larg(t.nome)*1.35+10,ld=t.r+12+Math.abs(Math.cos(inw))*lw/2+Math.abs(Math.sin(inw))*10,lx0=t.x+Math.cos(inw)*ld,ly0=t.y+Math.sin(inw)*ld;
+    const obsDir=[{x:t.x,y:t.y,w:2*t.r+16,h:2*t.r+16},{x:lx0,y:ly0,w:lw,h:22}];
+    let lc='',ln='',ps='',a0=t.ang-total/2;const dpts=[];
     const dot=p=>{const x=p.x;P[x.id]=[p.px,p.py];const lx=p.px+12*p.ca,ly=p.py+12*p.sa;
       const qx=Math.max(p.bx-p.W/2,Math.min(p.px,p.bx+p.W/2)),qy=Math.max(p.by-p.H/2,Math.min(p.py,p.by+p.H/2)),dist=Math.hypot(qx-p.px,qy-p.py);
       return `<a class="folha-link" href="#/nota/${x.id}"><circle class="np${(x.liga||[]).length?' lk':''}" cx="${f0(p.px)}" cy="${f0(p.py)}" r="5.5" fill="${COR[x.tipo]}"><title>${esc(x.titulo)}</title></circle>${rotNota(x.titulo,lx,ly,p.ca,p.sa)}`+
         `<g class="rot2">${dist>7?`<line class="lead" x1="${f0(p.px)}" y1="${f0(p.py)}" x2="${f0(qx)}" y2="${f0(qy)}"/>`:''}<text class="rt" x="${f0(p.bx)}" y="${f0(p.by-(p.ln.length-1)*6.5+4)}" text-anchor="middle">${p.ln.map((l,k)=>`<tspan x="${f0(p.bx)}" dy="${k?13:0}">${esc(l)}</tspan>`).join('')}</text></g></a>`};
-    filhos.forEach((f,k)=>{
-      const a=t.ang+(k-(c-1)/2)*step,ca=Math.cos(a),sa=Math.sin(a);
-      if(f.x){ln+=`<line class="hasta" x1="${f0(t.x)}" y1="${f0(t.y)}" x2="${f0(t.x+Rd*ca)}" y2="${f0(t.y+Rd*sa)}" stroke="${t.cor}"/>`;dpts.push({x:f.x,px:t.x+Rd*ca,py:t.y+Rd*sa,ca,sa})}
-      else{const s=f.s,w=Math.max(60,s.nome.length*7.4+38),R=t.r+60+w*.32,sx=t.x+R*ca,sy=t.y+R*sa,m=s.notas.length,st=Math.min(.7,2.6/Math.max(m-1,1)),Rn=Math.max(46,w/2+22)+Math.max(0,m-5)*6;let sl='';const spts=[];
-        lc+=`<line class="hasta sub-lin" x1="${f0(t.x)}" y1="${f0(t.y)}" x2="${f0(sx)}" y2="${f0(sy)}" stroke="${t.cor}"/>`;
-        s.notas.forEach((x,j)=>{const b=a+(j-(m-1)/2)*st,cb=Math.cos(b),sb=Math.sin(b);sl+=`<line class="hasta" x1="${f0(sx)}" y1="${f0(sy)}" x2="${f0(sx+Rn*cb)}" y2="${f0(sy+Rn*sb)}" stroke="${t.cor}"/>`;spts.push({x,px:sx+Rn*cb,py:sy+Rn*sb,ca:cb,sa:sb})});
-        dispor(spts,[{x:sx,y:sy,w:w+8,h:32}]);obsDir.push({x:sx,y:sy,w:w+8,h:32},...spts.map(p=>({x:p.px,y:p.py,w:16,h:16})));
-        pl+=`<g class="sub" data-i="${i}" data-sub="${esc(s.nome)}">${sl}${spts.map(dot).join('')}<g class="sub-link" tabindex="0" role="button" aria-label="Subpasta ${esc(s.nome)}, ${s.notas.length} notas" data-i="${i}" data-sub="${esc(s.nome)}"><rect class="sub-no" x="${f0(sx-w/2)}" y="${f0(sy-12)}" width="${f0(w)}" height="24" rx="12" stroke="${t.cor}"/><text class="sub-t" x="${f0(sx)}" y="${f0(sy+4)}" text-anchor="middle">${esc(s.nome)} <tspan class="sub-c">${s.notas.length}</tspan></text><title>${esc(s.nome)}: ${s.notas.length} notas</title></g></g>`}
-    });
+    pl.subs.forEach(x=>{const a=a0+x.arc/2;a0+=x.arc;const ca=Math.cos(a),sa=Math.sin(a),sx=t.x+pl.Rs*ca,sy=t.y+pl.Rs*sa,s=x.s,w=x.w;let sl='';const spts=[];
+      lc+=`<line class="hasta sub-lin" x1="${f0(t.x)}" y1="${f0(t.y)}" x2="${f0(sx)}" y2="${f0(sy)}" stroke="${t.cor}"/>`;
+      s.notas.forEach((nt,j)=>{const b=a+(j-(x.m-1)/2)*x.st,cb=Math.cos(b),sb=Math.sin(b);sl+=`<line class="hasta" x1="${f0(sx)}" y1="${f0(sy)}" x2="${f0(sx+x.Rn*cb)}" y2="${f0(sy+x.Rn*sb)}" stroke="${t.cor}"/>`;spts.push({x:nt,px:sx+x.Rn*cb,py:sy+x.Rn*sb,ca:cb,sa:sb})});
+      dispor(spts,[{x:sx,y:sy,w:w+8,h:32}]);obsDir.push({x:sx,y:sy,w:w+8,h:32},...spts.map(p=>({x:p.px,y:p.py,w:16,h:16})));
+      ps+=`<g class="sub" data-i="${i}" data-sub="${esc(s.nome)}">${sl}${spts.map(dot).join('')}<g class="sub-link" tabindex="0" role="button" aria-label="Subpasta ${esc(s.nome)}, ${s.notas.length} notas" data-i="${i}" data-sub="${esc(s.nome)}"><rect class="sub-no" x="${f0(sx-w/2)}" y="${f0(sy-12)}" width="${f0(w)}" height="24" rx="12" stroke="${t.cor}"/><text class="sub-t" x="${f0(sx)}" y="${f0(sy+4)}" text-anchor="middle">${esc(s.nome)} <tspan class="sub-c">${s.notas.length}</tspan></text><title>${esc(s.nome)}: ${s.notas.length} notas</title></g></g>`});
+    a0+=pl.gap;
+    t.diretas.forEach((nt,k)=>{const a=a0+(k+.5)*(22/pl.Rd),ca=Math.cos(a),sa=Math.sin(a);
+      ln+=`<line class="hasta" x1="${f0(t.x)}" y1="${f0(t.y)}" x2="${f0(t.x+pl.Rd*ca)}" y2="${f0(t.y+pl.Rd*sa)}" stroke="${t.cor}"/>`;dpts.push({x:nt,px:t.x+pl.Rd*ca,py:t.y+pl.Rd*sa,ca,sa})});
     dispor(dpts,obsDir);
-    return `<g class="tema" data-i="${i}" tabindex="0" role="button" aria-label="${esc(t.nome)}, ${t.qtd} notas">${lc}<g class="dir">${ln}${dpts.map(dot).join('')}</g>${pl}<circle class="halo" cx="${f0(t.x)}" cy="${f0(t.y)}" r="${f0(t.r+8)}" fill="${t.cor}"/><circle class="no" cx="${f0(t.x)}" cy="${f0(t.y)}" r="${f0(t.r)}" stroke="${t.cor}"/><text class="num" x="${f0(t.x)}" y="${f0(t.y+4)}" text-anchor="middle">${t.qtd}</text><text class="rotulo" x="${f0(t.x)}" y="${f0(rotY)}" text-anchor="middle">${esc(t.nome)}</text></g>`}).join('');
+    return `<g class="tema" data-i="${i}" tabindex="0" role="button" aria-label="${esc(t.nome)}, ${t.qtd} notas">${lc}<g class="dir">${ln}${dpts.map(dot).join('')}</g>${ps}<circle class="halo" cx="${f0(t.x)}" cy="${f0(t.y)}" r="${f0(t.r+8)}" fill="${t.cor}"/><circle class="no" cx="${f0(t.x)}" cy="${f0(t.y)}" r="${f0(t.r)}" stroke="${t.cor}"/><text class="num" x="${f0(t.x)}" y="${f0(t.y+4)}" text-anchor="middle">${t.qtd}</text><text class="rotulo" x="${f0(lx0)}" y="${f0(ly0+5)}" text-anchor="middle">${esc(t.nome)}</text></g>`}).join('');
   const idxT=Object.fromEntries(T.map((t,i)=>[t.nome,i])),posN=id=>P[id]||(T[idxT[id.split('/')[0]]]?[T[idxT[id.split('/')[0]]].x,T[idxT[id.split('/')[0]]].y]:null);
   const ligN=ligs.map(([a,b])=>{const pa=posN(a),pb=posN(b);if(!pa||!pb)return '';
     const mx=(pa[0]+pb[0])/2,my=(pa[1]+pb[1])/2,dx=pb[1]-pa[1],dy=pa[0]-pb[0],L=Math.hypot(dx,dy)||1,k=Math.min(Math.hypot(pb[0]-pa[0],pb[1]-pa[1])*.25,40);
